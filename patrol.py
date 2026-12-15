@@ -55,7 +55,7 @@ def ssh_exec(host, command):
             hostname=host["ip"],
             port=host["port"],
             username=host["user"],
-            password=host["password"],
+            key_filename=host["key_file"],
             timeout=5,          # 连接超时, 必写
         )
         # exec_command 返回三个流: 标准输入/标准输出/标准错误

@@ -117,6 +117,6 @@ python patrol.py
 ## 后续计划
 
 - [x] ThreadPoolExecutor 并发巡检，多主机同时采集
-- [ ] SSH 密钥认证替代密码，配置文件中不再存密码
+- [x] SSH 密钥认证替代密码，配置文件中不再存密码
 - [ ] Markdown 巡检报告输出
 - [ ] crontab 定时巡检
