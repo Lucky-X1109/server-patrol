@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """
 多服务器批量巡检工具
-第 1 步: 读取主机清单, SSH 连一台机器, 执行巡检命令拿回输出
+读取主机清单, SSH 密钥认证并发采集磁盘/内存/负载,
+超阈值告警推送企业微信, 结果汇总输出 Markdown 巡检报告
 """
 
 import json
@@ -10,6 +11,8 @@ import os
 import requests
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+
 logging.basicConfig(
     filename="patrol.log",
     level=logging.INFO,
@@ -70,8 +73,18 @@ def ssh_exec(host, command):
 def main():
     config = load_config()
     with ThreadPoolExecutor(max_workers=10) as pool:
-        for host in config["hosts"]:
-            pool.submit(patrol_host, host, config["thresholds"])
+            futures = [pool.submit(patrol_host, host, config["thresholds"]) for host in config["hosts"]]
+            results = [f.result() for f in futures ]
+    with open("report.md", "w", encoding="utf-8") as f:
+        f.write(f"# 巡检报告 {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n")
+        for r in results:
+            if r["status"] == "ok":
+                m = r["metrics"]
+                f.write(f"## {r['name']}\n- 磁盘 {m['disk']}% | 内存 {m['mem_percent']:.1f}% | 负载 {m['load']}\n")
+                f.write(f"- 告警: {'; '.join(r['alerts']) if r['alerts'] else '无'}\n\n")
+            else:
+                f.write(f"## {r['name']}\n- 状态: 失败\n- 原因: {r['error']}\n\n")
+
 
 def patrol_host(host, thresholds):
     print(f"连接 {host['name']} ({host['ip']}:{host['port']}) ...")  # 凭据绝不进输出: 控制台/日志/截图都是泄露面
@@ -122,10 +135,12 @@ def patrol_host(host, thresholds):
             send_alert(msg)
         else:
             print(f"{host['name']} 巡检正常")
+        return {"name": host["name"],"status": "ok","metrics": metrics, "alerts": alerts}
 
     except Exception as e:
         print(f"[失败] {host['name']}: {type(e).__name__}: {e}")
         logging.error(f"{host['name']} 连接/巡检失败: {type(e).__name__}: {e}")
+        return {"name": host["name"], "status": "failed","error":f"{type(e).__name__}: {e}"}
 
 
 if __name__ == "__main__":

@@ -5,14 +5,14 @@
       "ip": "主机IP",
       "port": 22,
       "user": "root",
-      "password": "你的主机密码"
+      "key_file": "你的私钥路径"
     },
     {
       "name": "离线测试机",
       "ip": "127.0.0.1",
       "port": 2222,
       "user": "root",
-      "password": ""
+      "key_file": "你的私钥路径"
     }
   ],
   "thresholds": {

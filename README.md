@@ -13,6 +13,7 @@
 - **故障隔离**：单台主机连接失败不影响其余主机巡检，失败原因带异常类型名，便于区分"机器连不上"与"程序出错"
 - **企业微信推送**：告警经群机器人 webhook 推送；未配置 webhook 时优雅降级为本地输出
 - **运行留痕**：logging 分级记录（INFO 巡检结果 / WARNING 告警 / ERROR 失败）到 `patrol.log`（UTF-8），paramiko 的连接与认证过程也自动入日志
+- **Markdown 巡检报告**：每次巡检结果汇总写入 `report.md`（带时间戳），成功主机列指标与告警，失败主机列原因，可直接归档或贴群里
 
 ## 环境要求
 
@@ -77,7 +78,7 @@ python patrol.py
 ```json
 {
   "hosts": [
-    {"name": "主机名", "ip": "192.168.1.10", "port": 22, "user": "root", "password": "..."}
+    {"name": "主机名", "ip": "192.168.1.10", "port": 22, "user": "root", "key_file": "C:/Users/你的用户名/.ssh/patrol_key"}
   ],
   "thresholds": {
     "disk_percent": 90,
@@ -94,6 +95,8 @@ python patrol.py
 ├── hosts.example.json   # 配置模板（进仓库）
 ├── hosts.json           # 真实主机配置（gitignore，含凭据）
 ├── patrol.log           # 运行日志（gitignore）
+├── report.md            # 巡检报告（gitignore，运行产物）
+├── .gitignore
 └── README.md
 ```
 
@@ -101,7 +104,7 @@ python patrol.py
 
 - **采集 / 解析 / 判断分离**：ssh_exec 只负责拿回原始输出，解析只负责抠数字，main 负责阈值判断与输出，各层职责单一
 - **解析防御**：按 `Mem:` 行首定位而非行号硬编码，兼容不同版本 free 的输出；找不到目标行显式抛错，宁可不巡检也不拿错误数据凑数
-- **凭据与代码分离**：主机密码在 gitignore 的配置文件里，webhook 走环境变量，仓库与输出中不含任何凭据
+- **凭据与代码分离**：SSH 采用密钥认证，私钥留在本机、不进仓库；配置里只存私钥路径，webhook 走环境变量，仓库与输出中不含任何凭据
 - **健壮性**：SSH 连接与命令执行均带 timeout；finally 保证连接关闭防泄漏；单机异常捕获隔离；告警合并防轰炸
 - **可观测**：print 面向实时查看，logging 面向事后审计，双通道互补
 
@@ -118,5 +121,5 @@ python patrol.py
 
 - [x] ThreadPoolExecutor 并发巡检，多主机同时采集
 - [x] SSH 密钥认证替代密码，配置文件中不再存密码
-- [ ] Markdown 巡检报告输出
+- [x] Markdown 巡检报告输出
 - [ ] crontab 定时巡检
