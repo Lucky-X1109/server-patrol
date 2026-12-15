@@ -3,12 +3,13 @@
 多服务器批量巡检工具
 第 1 步: 读取主机清单, SSH 连一台机器, 执行巡检命令拿回输出
 """
+
 import json
 import paramiko
 import os
 import requests
 import logging
-
+from concurrent.futures import ThreadPoolExecutor
 logging.basicConfig(
     filename="patrol.log",
     level=logging.INFO,
@@ -16,6 +17,7 @@ logging.basicConfig(
     encoding="utf-8",   # Windows默认编码不是UTF-8, 不写这个中文日志会乱码
 )
 
+#配置环境变量：在CMD命令里面，输入set WEBHOOK_URL=https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=你的新key，临时设置。
 def send_alert(text):
     webhook = os.environ.get("WEBHOOK_URL")
     if not  webhook:
@@ -67,60 +69,63 @@ def ssh_exec(host, command):
 
 def main():
     config = load_config()
-    for host in config["hosts"]:
-        print(f"连接 {host['name']} ({host['ip']}:{host['port']}) ...")   # 凭据绝不进输出: 控制台/日志/截图都是泄露面
-        try:
-            output = ssh_exec(host, "df -P / ; echo ===; free -m; echo ===; uptime")
-            parts = output.split("===")
-            # parts[0] = 磁盘段, parts[1] = 内存段, parts[2] = 负载段
-            lines = parts[0].strip().splitlines()   # 第一步: 按行切  .strip()：去掉段首尾的空白/换行（=== 切出来的段边缘常带换行，先扫干净）.splitlines()：按行切成列表，一行一个元素
-            # lines = ["Filesystem  1024-blocks ... Mounted on",   ← lines[0] 表头
-            #          "rootfs  115247740 ... 97% /"]              ← lines[1] 数据
-            cols = lines[1].split()                 # 第二步: 只把数据行按空白切列 .split()：按空白把一行切成列
-            # cols = ["rootfs", "115247740", "110789536", "4458204", "97%", "/"]
-            #  索引:     0          1            2           3         4      5
-            disk = int(cols[4].rstrip("%"))  # "97%" → "97" → 97
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        for host in config["hosts"]:
+            pool.submit(patrol_host, host, config["thresholds"])
 
+def patrol_host(host, thresholds):
+    print(f"连接 {host['name']} ({host['ip']}:{host['port']}) ...")  # 凭据绝不进输出: 控制台/日志/截图都是泄露面
+    try:
+        output = ssh_exec(host, "df -P / ; echo ===; free -m; echo ===; uptime")
+        parts = output.split("===")
+        # parts[0] = 磁盘段, parts[1] = 内存段, parts[2] = 负载段
+        lines = parts[0].strip().splitlines()  # 第一步: 按行切  .strip()：去掉段首尾的空白/换行（=== 切出来的段边缘常带换行，先扫干净）.splitlines()：按行切成列表，一行一个元素
+        # lines = ["Filesystem  1024-blocks ... Mounted on",   ← lines[0] 表头
+        #          "rootfs  115247740 ... 97% /"]              ← lines[1] 数据
+        cols = lines[1].split()  # 第二步: 只把数据行按空白切列 .split()：按空白把一行切成列
+        # cols = ["rootfs", "115247740", "110789536", "4458204", "97%", "/"]
+        #  索引:     0          1            2           3         4      5
+        disk = int(cols[4].rstrip("%"))  # "97%" → "97" → 97
 
-            mem_lines = parts[1].strip().splitlines()
-            mem_cols = None
-            for line in mem_lines:
-                if line.startswith("Mem:"):
-                    mem_cols = line.split()
-                    break
-            if mem_cols is None:
-                raise ValueError("free输出中未找到Mem行") # 宁可炸, 不可用错数据
-            mem_total = int(mem_cols[1])
-            mem_available = int(mem_cols[6])
-            mem_percent = (mem_total - mem_available) / mem_total * 100
+        mem_lines = parts[1].strip().splitlines()
+        mem_cols = None
+        for line in mem_lines:
+            if line.startswith("Mem:"):
+                mem_cols = line.split()
+                break
+        if mem_cols is None:
+            raise ValueError("free输出中未找到Mem行")  # 宁可炸, 不可用错数据
+        mem_total = int(mem_cols[1])
+        mem_available = int(mem_cols[6])
+        mem_percent = (mem_total - mem_available) / mem_total * 100
 
+        load_part = parts[2].split("load average:")[1]
+        load = float(load_part.split(",")[0].strip())
 
-            load_part = parts[2].split("load average:")[1]
-            load = float(load_part.split(",")[0].strip())
+        metrics = {"disk": disk, "mem_percent": mem_percent, "load": load}
+        alerts = []
+        if metrics["disk"] > thresholds["disk_percent"]:
+            alerts.append(f"磁盘使用率 {metrics['disk']}% 超过阈值 {thresholds['disk_percent']}%")
+        if metrics["mem_percent"] > thresholds["mem_percent"]:
+            alerts.append(
+                f"内存使用率 {metrics['mem_percent']:.1f}% 超过阈值 {thresholds['mem_percent']}%")
+        if metrics["load"] > thresholds["load_per_cpu"]:
+            alerts.append(f"1分钟负载 {metrics['load']} 超过阈值 {thresholds['load_per_cpu']}")
 
-            metrics = {"disk": disk, "mem_percent": mem_percent, "load": load}
-            alerts = []
-            if metrics["disk"] > config["thresholds"]["disk_percent"]:
-                alerts.append(f"磁盘使用率 {metrics['disk']}% 超过阈值 {config['thresholds']['disk_percent']}%")
-            if metrics["mem_percent"] > config["thresholds"]["mem_percent"]:
-                alerts.append(f"内存使用率 {metrics['mem_percent']:.1f}% 超过阈值 {config['thresholds']['mem_percent']}%")
-            if metrics["load"] > config["thresholds"]["load_per_cpu"]:
-                alerts.append(f"1分钟负载 {metrics['load']} 超过阈值 {config['thresholds']['load_per_cpu']}")
+        print(f"磁盘{disk}% 内存{mem_percent:.1f}% 负载{load}")
 
-            print(f"磁盘{disk}% 内存{mem_percent:.1f}% 负载{load}")
+        logging.info(f"{host['name']} 巡检完成: 磁盘{disk}% 内存{mem_percent:.1f}% 负载{load}")
+        if alerts:
+            msg = f"[巡检告警] {host['name']} ({host['ip']})\n" + "\n".join(alerts)
+            print(msg)
+            logging.warning(msg)
+            send_alert(msg)
+        else:
+            print(f"{host['name']} 巡检正常")
 
-            logging.info(f"{host['name']} 巡检完成: 磁盘{disk}% 内存{mem_percent:.1f}% 负载{load}")
-            if alerts:
-                msg = f"[巡检告警] {host['name']} ({host['ip']})\n" + "\n".join(alerts)
-                print(msg)
-                logging.warning(msg)
-                send_alert(msg)
-            else:
-                print(f"{host['name']} 巡检正常")
-
-        except Exception as e:
-            print(f"[失败] {host['name']}: {type(e).__name__}: {e}")
-            logging.error(f"{host['name']} 连接/巡检失败: {type(e).__name__}: {e}")
+    except Exception as e:
+        print(f"[失败] {host['name']}: {type(e).__name__}: {e}")
+        logging.error(f"{host['name']} 连接/巡检失败: {type(e).__name__}: {e}")
 
 
 if __name__ == "__main__":
