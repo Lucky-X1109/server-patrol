@@ -1,0 +1,23 @@
+{
+  "hosts": [
+    {
+      "name": "你的主机名",
+      "ip": "主机IP",
+      "port": 22,
+      "user": "root",
+      "password": "你的主机密码"
+    },
+    {
+      "name": "离线测试机",
+      "ip": "127.0.0.1",
+      "port": 2222,
+      "user": "root",
+      "password": ""
+    }
+  ],
+  "thresholds": {
+    "disk_percent": 90,
+    "mem_percent": 90,
+    "load_per_cpu": 2.0
+  }
+}
