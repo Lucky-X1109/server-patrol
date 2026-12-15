@@ -116,10 +116,24 @@ python patrol.py
 4. **告警轰炸**：每条超标项单独推送，多台机器多项超标时群消息刷屏。改为单主机告警 `"\n".join()` 合并成一条
 5. **Windows 环境变量窗口隔离**：`set` 配置的环境变量只在当前 cmd 窗口生效，换窗口或 IDE 运行读不到；`setx` 永久生效但需重开窗口/重启 IDE
 6. **Linux 参数大小写敏感**：`df -p` 与 `df -P` 完全不同，后者才是 POSIX 单行格式
+7. **cron 的相对路径陷阱**：任务里的相对路径以"cron 执行时的工作目录"为基准，`cd` 进项目目录只影响后半段命令；日志重定向 `>> cron.log` 写到了 root 家目录而非项目目录，造成"任务跑了却找不到日志"。防御：cron 里所有路径写绝对路径
+8. **WSL1 上 cron 静默不执行**：cron 经 PAM 启动任务，`pam_loginuid.so` 在 WSL1 内核不可用导致会话建立失败、任务被拦且无报错（系统日志服务默认未运行）。防御：将该行改为 `session optional pam_loginuid.so`；排障用 `cron -f -x sch,proc,pars` 前台调试看决策过程
 
 ## 后续计划
 
 - [x] ThreadPoolExecutor 并发巡检，多主机同时采集
 - [x] SSH 密钥认证替代密码，配置文件中不再存密码
 - [x] Markdown 巡检报告输出
-- [ ] crontab 定时巡检
+- [x] crontab 定时巡检（每天 8:00 自动跑）
+
+## 定时巡检（crontab）
+
+在 Linux 侧 `crontab -e` 添加（路径一律绝对路径，环境变量随任务自带）：
+
+```
+0 8 * * * cd /root/patrol && . /root/patrol/env.sh && .venv/bin/python patrol.py >> /root/patrol/cron.log 2>&1
+```
+
+- `. env.sh`：cron 不继承登录会话的环境变量，把 `export WEBHOOK_URL=...` 放进权限 600 的环境文件，任务开工前 source
+- `>> cron.log 2>&1`：cron 没有屏幕，stdout 与 stderr 都要落文件，否则失败无迹可查
+- 验证：临时改 `*/1 * * * *` 每分钟触发，看 cron.log 与报告时间戳，确认后改回正式时间
